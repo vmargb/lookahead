@@ -87,14 +87,22 @@ const SEARCH_ENGINES = {
 
 
 // ======================================
-// Storage for current search results
-// and current index for cycling & preview
+// Per-tab results for cycling, kept in storage.session
+// so they survive the background script being suspended
 // ======================================
-let currentResults = []; // scored results in order
-let currentIndex = 0; // current position
-let currentTabId = null; // only allow cycling in this tab
-let previewTabId = null;
-let processedSearchTabs = new Set(); // prevents re-triggering global listener on same tab!
+const stateKey = (tabId) => `tab:${tabId}`;
+
+async function getTabState(tabId) {
+  const key = stateKey(tabId);
+  return (await chrome.storage.session.get(key))[key];
+}
+
+function setTabState(tabId, results, index) {
+  return chrome.storage.session.set({ [stateKey(tabId)]: { results, index } });
+}
+
+// tabs with a lookup in progress, prevents running twice
+const pendingTabs = new Set();
 
 
 // ======================================
@@ -181,8 +189,12 @@ async function getOrCreateSearchTab(url, options = { active: true }) {
 // ======================================
 async function handlePreviewModeFromTab(tabId, query, engine, previewCount) {
   try {
-    const response = await chrome.tabs.sendMessage(tabId, { action: "findBestResult", query, engine });
-    if (!response?.results) return console.error("Could not fetch preview results");
+    const response = await sendMessageWithRetry(tabId, { action: "findBestResult", query, engine });
+    if (response?.skip) return;
+    if (!response?.results?.length) {
+      hideOverlay(tabId);
+      return;
+    }
 
     const queryWords = query.toLowerCase().split(/\s+/).filter(Boolean);
     const scoredResults = scoreAndSortResults(response.results, queryWords);
@@ -204,6 +216,7 @@ async function handlePreviewModeFromTab(tabId, query, engine, previewCount) {
     chrome.tabs.remove(tabId);
   } catch (err) {
     console.error("Error in handlePreviewModeFromTab:", err);
+    hideOverlay(tabId);
   }
 }
 
@@ -251,29 +264,7 @@ async function handleInstantModeManual(query, selectedEngine) {
 
     chrome.tabs.onUpdated.removeListener(tabUpdateListener);
 
-    try {
-      const response = await sendMessageWithRetry(tabId, {
-        action: "findBestResult",
-        engine: selectedEngine,
-        query: query
-      });
-
-      if (response?.results?.length) {
-        const queryWords = query.toLowerCase().split(/\s+/).filter(Boolean);
-        const scoredResults = scoreAndSortResults(response.results, queryWords);
-
-        currentTabId = tabId;
-        currentResults = scoredResults;
-        currentIndex = 0;
-
-        // redirect the same tab to the best result (just like auto mode)
-        chrome.tabs.update(tabId, { url: scoredResults[0].url });
-      } else {
-        console.log("No suitable results, leaving search page.");
-      }
-    } catch (error) {
-      console.error("Error during instant mode manual:", error);
-    }
+    await goToBestResult(tabId, query, selectedEngine);
   };
 
   chrome.tabs.onUpdated.addListener(tabUpdateListener);
@@ -283,18 +274,47 @@ async function handleInstantModeManual(query, selectedEngine) {
 
 
 
-async function sendMessageWithRetry(tabId, message, retries = 5, delay = 200) {
+async function sendMessageWithRetry(tabId, message, retries = 10, delay = 250) {
   for (let i = 0; i < retries; i++) {
     try {
       const response = await chrome.tabs.sendMessage(tabId, message);
-      if (response) return response;
+      // an empty list may just mean the page hasn't rendered yet
+      if (response?.skip || response?.results?.length) return response;
     } catch (e) {
       if (!e.message.includes("Receiving end does not exist")) console.error(e);
     }
     await new Promise(r => setTimeout(r, delay));
   }
-  console.warn(`Failed to send message to tab ${tabId} after ${retries} retries`);
+  console.warn(`No results from tab ${tabId} after ${retries} tries`);
   return null;
+}
+
+function hideOverlay(tabId) {
+  chrome.tabs.sendMessage(tabId, { action: "hideOverlay" }).catch(() => {});
+}
+
+// score the results on a search tab and redirect it to the best one
+async function goToBestResult(tabId, query, engine) {
+  try {
+    const response = await sendMessageWithRetry(tabId, { action: "findBestResult", engine, query });
+    if (response?.skip) return;
+    if (!response?.results?.length) {
+      hideOverlay(tabId);
+      return;
+    }
+
+    const queryWords = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const scored = scoreAndSortResults(response.results, queryWords);
+
+    const claim = await chrome.tabs.sendMessage(tabId, { action: "claimRedirect" });
+    if (!claim?.ok) return;
+
+    await setTabState(tabId, scored, 0);
+    await chrome.tabs.update(tabId, { url: scored[0].url });
+  } catch (error) {
+    console.error("Lookahead redirect failed:", error);
+    hideOverlay(tabId);
+  }
 }
 
 
@@ -314,36 +334,6 @@ async function sendMessageWithRetry(tabId, message, retries = 5, delay = 200) {
 // Decides whether to show a preview or go straight to the best result.
 // If "instant mode" is on, it finds the best result and redirects the tab to that page — all automatically.
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
-  // =================================================================
-  // *** CLEANUP LOGIC ***
-  // =================================================================
-  // ensures that we only remove the 'processed' lock from a 
-  // tab after it has successfully navigated
-  // to a *different* page (one without the 'la' prefix).
-  if (changeInfo.status === "complete" && tab.url) {
-    try {
-      const url = new URL(tab.url);
-      if (!url.searchParams.has("la")) {
-        // this is a navigation to a final, non-search page.
-        // clean up any pending search keys for this tabId.
-        for (const key of processedSearchTabs) {
-          if (key.startsWith(`${tabId}-`)) {
-            processedSearchTabs.delete(key);
-          }
-        }
-      }
-    } catch (e) {
-      // invalid URL, ignore.
-    }
-  }
-  // =================================================================
-
-
-  const { useOmniboxKeyword } = await chrome.storage.sync.get({ useOmniboxKeyword: true });
-  if (useOmniboxKeyword) { // check if "la" keyword enabled
-    return; // if manual mode is ON, this listener should do nothing
-  }
-
   // only continue when tab fully loaded, it has a url, and you're on it
   if (changeInfo.status !== "complete" || !tab.url || !tab.active) return;
 
@@ -351,43 +341,24 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   const url = new URL(tab.url);
   if (!url.searchParams.has("la")) return;
 
-  // prevents listener from activating twice on same tab
-  const searchKey = `${tabId}-${url.searchParams.get("q") || ""}`;
-  if (processedSearchTabs.has(searchKey)) return;
-  processedSearchTabs.add(searchKey); // adds tab to seen
+  const { useOmniboxKeyword } = await chrome.storage.sync.get({ useOmniboxKeyword: true });
+  if (useOmniboxKeyword) return; // manual mode: this listener does nothing
 
-  const { previewMode, selectedEngine, previewCount } = await getUserSettings();
-  const engine = Object.keys(SEARCH_ENGINES).find(k => url.hostname.includes(k)) || "google";
-  const query = url.searchParams.get("q") || "";
-
-  // allows preview mode to work with automatic mode enabled
-  // if user manually types "la" then it runs handlePreviewModeManual
-  // in the omnibox listener, otherwise we run it here instead
-  if (previewMode) {
-    handlePreviewModeFromTab(tabId, query, engine, previewCount);
-    return;
-  }
+  if (pendingTabs.has(tabId)) return;
+  pendingTabs.add(tabId);
 
   try {
-      const response = await sendMessageWithRetry(tabId, {
-        action: "findBestResult",
-        engine: engine,
-        query: query
-      });
-      if (response?.results?.length) {
-          const queryWords = query.toLowerCase().split(/\s+/).filter(Boolean);
-          const scoredResults = scoreAndSortResults(response.results, queryWords);
+    const { previewMode, previewCount } = await getUserSettings();
+    const engine = Object.keys(SEARCH_ENGINES).find(k => url.hostname.includes(k)) || "google";
+    const query = url.searchParams.get("q") || "";
 
-          currentTabId = tabId;
-          currentResults = scoredResults;
-          currentIndex = 0;
-
-          chrome.tabs.update(tabId, { url: scoredResults[0].url });
-      } else {
-          console.log("No suitable results, leaving search page.");
-      }
-  } catch (error) {
-      console.error(error);
+    if (previewMode) {
+      await handlePreviewModeFromTab(tabId, query, engine, previewCount);
+    } else {
+      await goToBestResult(tabId, query, engine);
+    }
+  } finally {
+    pendingTabs.delete(tabId);
   }
 });
 
@@ -427,31 +398,32 @@ chrome.omnibox.onInputEntered.addListener(async (text) => {
 // Skips execution if no results are available
 // or if the target tab has been closed.
 // ======================================
-chrome.commands.onCommand.addListener((command) => {
-  if (!currentResults.length || !currentTabId) return;
-  
-  chrome.tabs.get(currentTabId, (tab) => {
-    if (chrome.runtime.lastError || !tab) {
-      // tab was closed, reset
-      currentResults = [];
-      currentTabId = null;
-      currentIndex = 0;
-      return;
-    }
-    if (command === 'next-result') {
-      currentIndex = (currentIndex + 1) % currentResults.length;
-      chrome.tabs.update(currentTabId, { url: currentResults[currentIndex].url });
-    } else if (command === 'previous-result') {
-      currentIndex = (currentIndex - 1 + currentResults.length) % currentResults.length;
-      chrome.tabs.update(currentTabId, { url: currentResults[currentIndex].url });
-    } else if (command === 'show-mini-popup') {
-      chrome.tabs.sendMessage(currentTabId, {
-        action: 'showMiniPopup',
-        results: currentResults,
-        currentIndex: currentIndex
-      });
-    }
-  });
+chrome.commands.onCommand.addListener(async (command) => {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab) return;
+
+  const state = await getTabState(tab.id);
+  if (!state?.results.length) return;
+
+  const { results } = state;
+  let { index } = state;
+
+  if (command === 'show-mini-popup') {
+    chrome.tabs.sendMessage(tab.id, { action: 'showMiniPopup', results, currentIndex: index })
+      .catch(console.error);
+    return;
+  }
+
+  if (command === 'next-result') {
+    index = (index + 1) % results.length;
+  } else if (command === 'previous-result') {
+    index = (index - 1 + results.length) % results.length;
+  } else {
+    return;
+  }
+
+  await setTabState(tab.id, results, index);
+  await chrome.tabs.update(tab.id, { url: results[index].url });
 });
 
 
@@ -463,15 +435,14 @@ chrome.commands.onCommand.addListener((command) => {
 // preview.js will send which tab was picked
 // back to us and the index of the tab so that
 // tab cycling can be enabled by updating the variables
-chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((request, sender) => {
   if (request.action === 'previewResultSelected') {
-    // now set the global variables to enable keyboard shortcuts.
-    currentResults = request.results;
-    currentIndex = request.selectedIndex;
-    currentTabId = sender.tab.id; // the ID of the tab that sent the message (the preview tab)
+    const { results, selectedIndex } = request;
+    const tabId = sender.tab.id; // the preview tab
 
-    // manually navigate the tab to the chosen URL
-    chrome.tabs.update(currentTabId, { url: currentResults[currentIndex].url });
+    // save state for cycling, then navigate to the chosen URL
+    setTabState(tabId, results, selectedIndex)
+      .then(() => chrome.tabs.update(tabId, { url: results[selectedIndex].url }));
   }
 });
 
@@ -481,20 +452,5 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 // *** CLEANUP: Reset state when tab is closed ***  
 // ===========================================
 chrome.tabs.onRemoved.addListener((tabId) => {
-  // Remove any entries for this tab
-  for (const key of processedSearchTabs) {
-    if (key.startsWith(`${tabId}-`)) {
-      processedSearchTabs.delete(key);
-    }
-  }
-  
-  // Your existing cleanup code
-  if (tabId === currentTabId) {
-    currentResults = [];
-    currentTabId = null;
-    currentIndex = 0;
-  }
-  if (tabId === previewTabId) {
-    previewTabId = null;
-  }
+  chrome.storage.session.remove(stateKey(tabId));
 });

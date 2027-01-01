@@ -34,18 +34,66 @@ if (isExtensionSearch) {
       }
     `;
 
-    document.head.appendChild(styles);
+    overlay.appendChild(styles);
     overlay.appendChild(text);
     document.body.appendChild(overlay);
   }
 
-  showLoadingScreen();
+  function hideLoadingScreen() {
+    document.getElementById('look-ahead-overlay')?.remove();
+  }
+
+  // Back/Forward must show the results, not redirect again
+  let cameFromHistory =
+    performance.getEntriesByType('navigation')[0]?.type === 'back_forward';
+  let cancelled = false;
+  const shouldSkip = () =>
+    cancelled || cameFromHistory || Boolean(history.state?.lookaheadDone);
+
+  if (!shouldSkip()) {
+    showLoadingScreen();
+    setTimeout(hideLoadingScreen, 8000); // never leave the page covered
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && document.getElementById('look-ahead-overlay')) {
+      cancelled = true;
+      hideLoadingScreen();
+    }
+  }, true);
+
+  // page restored from the back/forward cache
+  window.addEventListener('pageshow', (e) => {
+    if (e.persisted) {
+      cameFromHistory = true;
+      hideLoadingScreen();
+    }
+  });
 
   // ===========================
   // *** MESSAGE LISTENER ***
   // ===========================
   chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+    if (request.action === "hideOverlay") {
+      hideLoadingScreen();
+      return;
+    }
+
+    // called right before redirecting: remember this history entry
+    if (request.action === "claimRedirect") {
+      const ok = !shouldSkip();
+      if (ok) history.replaceState({ ...history.state, lookaheadDone: true }, '');
+      sendResponse({ ok });
+      return;
+    }
+
     if (request.action === "findBestResult") {
+      if (shouldSkip()) {
+        hideLoadingScreen();
+        sendResponse({ skip: true, results: [] });
+        return;
+      }
+
       // engine is needed to know which page selectors to use.
       const engine = request.engine || 'google';
 
@@ -61,6 +109,12 @@ if (isExtensionSearch) {
         return;
       }
       
+      const SEARCH_HOSTS = new Set([
+        'google.com', 'www.google.com',
+        'duckduckgo.com', 'www.duckduckgo.com', 'html.duckduckgo.com',
+        'startpage.com', 'www.startpage.com'
+      ]);
+
       const results = Array.from(document.querySelectorAll(selector)).slice(0, 10);
 
       // ======================================
@@ -87,9 +141,8 @@ if (isExtensionSearch) {
         .filter(({ url, title }) => {
           if (!url || !title) return false;
           const hostname = new URL(url).hostname;
-          return !hostname.includes('google.com') && 
-                 !hostname.includes('duckduckgo.com') && 
-                 !hostname.includes('startpage.com');
+          // only drop the search engines themselves, not e.g. docs.google.com
+          return !SEARCH_HOSTS.has(hostname);
         });
       // ======================================
       // ** send the raw, unscored results back **

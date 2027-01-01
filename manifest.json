@@ -25,7 +25,8 @@
   ],
   "host_permissions": [
     "https://duckduckgo.com/*",
-    "https://www.google.com/*"
+    "https://www.google.com/*",
+    "https://www.startpage.com/*"
   ],
   "background": {
     "scripts": ["background.js"],

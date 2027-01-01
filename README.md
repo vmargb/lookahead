@@ -2,13 +2,11 @@
 
 A fast, keyboard-friendly browser extension that intelligently **navigates search results while you sit back and relax** directly from the address bar.
 
-This was created for one purpose: avoiding the the search page as often as possible.
+This was created for one purpose: avoiding the search page as often as possible.
 When frequently searching for pages, battling with the page-rank algorithm often becomes a nuisance when the top 3 results are often sufficient most of the time.
 
 ## Doesn't this feature already exist?
-Yes, Google's "I'm feeling lucky" does this, but Lookahead is a little different. This extension provides a consistent keyword or no keyword at all for **any** search engine. It provides its own scoring algorithm that can intelligently find your match as well as a hovering side menu that lets you quick-switch between alternate options, avoiding the standard search page and unecessary back-and-forths completely.
-
-![Extension Demo](demo.gif)
+Yes, Google's "I'm feeling lucky" does this, but Lookahead is a little different. This extension provides a consistent keyword or no keyword at all for **any** search engine. It provides its own scoring algorithm that can intelligently find your match as well as a hovering side menu that lets you quick-switch between alternate options, avoiding the standard search page and unnecessary back-and-forths completely.
 
 ---
 
@@ -20,7 +18,7 @@ Yes, Google's "I'm feeling lucky" does this, but Lookahead is a little different
 - No need to type `la` or any prefix.
 
 ### 2. **Instant Mode (Default)**
-- Use the `la` keyword(or automatic mode) in your address bar
+- Use the `la` keyword (or automatic mode) in your address bar
 - Skips the search engine page entirely.
 
 ### 3. **Preview Mode**
@@ -34,17 +32,31 @@ Yes, Google's "I'm feeling lucky" does this, but Lookahead is a little different
 
 ---
 
-##  Keyboard Shortcuts
+## Screenshots
+
+<p align="center">
+  <img src="screenshots/results.png" alt="Look Ahead search results" width="80%">
+</p>
+
+<p align="center">
+  <img src="screenshots/settings.png" alt="Look Ahead settings" width="48%">
+  &nbsp;
+  <img src="screenshots/floating-picker.png" alt="Look Ahead floating results picker" width="48%">
+</p>
+
+---
+
+## Keyboard Shortcuts
 
 Once a result tab is open (in Instant Mode), use:
 
-| Shortcut        | Action                        |
-|----------------|-------------------------------|
-| `Shift+Alt+L`     | Next result                   |
-| `Shift+Alt+O`     | Previous result               |
-| `Shift+Alt+P`     | Show floating results         |
-| `Esc` (in preview) | Close preview               |
-| `1`–`9`        | Jump to result by number      |
+| Shortcut | Action |
+|---|---|
+| `Shift+Alt+L` | Next result |
+| `Shift+Alt+O` | Previous result |
+| `Shift+Alt+P` | Show floating results |
+| `Esc` (in preview) | Close preview |
+| `1`–`9` | Jump to result by number |
 
 ---
 
@@ -58,7 +70,7 @@ Synced across devices via your browser profile:
 
 ---
 
-Feedback & Contributions 
+## Feedback & Contributions
 
-Found a bug? Want a new feature?
-Open an issue or submit a PR! 
+Found a bug? Want a new feature?  
+Open an issue or submit a PR!

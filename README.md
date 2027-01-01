@@ -34,20 +34,26 @@ Yes, Google's "I'm feeling lucky" does this, but Lookahead is a little different
 
 ## Screenshots
 
-<p align="center">
-  <img src="screenshots/results.png" alt="Look Ahead search results" width="80%">
-  <em>Search results preview</em>
-</p>
+## Screenshots
 
-<p align="center">
-  <img src="screenshots/settings.png" alt="Look Ahead settings" width="50%">
-  <em>Extension settings</em>
-</p>
-
-<p align="center">
-  <img src="screenshots/floating-picker.png" alt="Look Ahead floating results picker" width="50%">
-  <em>Floating results picker, always accessible</em>
-</p>
+<div align="center">
+  <table border="0">
+    <tr>
+      <td align="center" valign="top" width="33%">
+        <img src="screenshots/results.png" alt="Look Ahead search results" width="100%">
+        <p><em>Simpler results preview</em></p>
+      </td>
+      <td align="center" valign="top" width="33%">
+        <img src="screenshots/settings.png" alt="Look Ahead settings" width="100%">
+        <p><em>Extension settings</em></p>
+      </td>
+      <td align="center" valign="top" width="33%">
+        <img src="screenshots/floating-picker.png" alt="Look Ahead floating results picker" width="100%">
+        <p><em>Floating results picker, always accessible</em></p>
+      </td>
+    </tr>
+  </table>
+</div>
 
 ---
 

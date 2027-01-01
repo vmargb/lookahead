@@ -75,12 +75,44 @@ function detectExplicitDomainIntent(queryWords) {
 }
 
 
+// filler words say little about which page is wanted
+const STOPWORDS = new Set([
+  'a', 'an', 'and', 'are', 'can', 'do', 'does', 'for', 'how', 'i', 'in',
+  'is', 'my', 'of', 'on', 'or', 'the', 'to', 'what', 'with'
+]);
+
+// most that keyword and phrase matches can add together,
+// so that stuffed titles can't bury the engine's top results
+const MAX_TEXT_SCORE = 4;
+
+// show %E6%9D%B1 style URLs as the text they stand for
+function decodeUrl(url) {
+  try {
+    return decodeURI(url);
+  } catch (e) {
+    return url; // malformed encoding, use as is
+  }
+}
+
+function wordMatcher(word) {
+  let escaped = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // let simple English plurals match: "streams" and "stream"
+  if (/^[a-z]{4,}$/.test(word)) {
+    escaped = word.replace(/(?<!s)s$/, '') + 's?';
+  }
+  // Chinese, Japanese and Thai don't put spaces between words
+  if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u.test(word)) {
+    return new RegExp(escaped, 'iu');
+  }
+  // like \b, but aware of non-English letters and of words such as "c++"
+  return new RegExp(`(?<![\\p{L}\\p{M}\\p{N}_])${escaped}(?![\\p{L}\\p{M}\\p{N}_+])`, 'iu');
+}
+
 export function scoreResult(title, url, queryWords, position = 0) {
   let score = 0;
-  const normalizedTitle = title.toLowerCase();
-  const normalizedUrl = url.toLowerCase();
-
-  const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const decodedUrl = decodeUrl(url);
+  const normalizedTitle = title.toLowerCase().normalize('NFC');
+  const normalizedUrl = decodedUrl.toLowerCase().normalize('NFC');
 
   let hostname = '';
   let coreDomain = '';
@@ -115,45 +147,37 @@ export function scoreResult(title, url, queryWords, position = 0) {
   // than just mentioning it. Both title and URL matching the same word
   // is a strong signal of topical relevance
   // ======================================
-  const seenWords = new Set();
+  let textScore = 0;
+  const words = [...new Set(queryWords.map(w => w.normalize('NFC')))];
+  const meaningful = words.filter(w => !STOPWORDS.has(w));
 
-  queryWords.forEach(word => {
-    if (seenWords.has(word)) return;
-
-    // skip words that look like domain names — already handled above
-    if (/^[a-z0-9-]+\.[a-z]{2,}$/i.test(word)) return;
-
-    const escaped = escapeRegex(word);
-    const regex = new RegExp(`\\b${escaped}\\b`, 'i');
-
+  // if the query is nothing but stopwords ("the who"), use them all
+  (meaningful.length ? meaningful : words).forEach(word => {
+    const regex = wordMatcher(word);
     const inTitle = regex.test(normalizedTitle);
     const inUrl = regex.test(normalizedUrl);
 
     if (inTitle && inUrl) {
-      score += 2.5; // appears in both — strong relevance signal
+      textScore += 2.5; // appears in both — strong relevance signal
     } else if (inUrl) {
-      score += 2.0; // URL match — page is likely specifically about this
+      textScore += 2.0; // URL match — page is likely specifically about this
     } else if (inTitle) {
-      score += 1.0; // title match — page mentions this topic
+      textScore += 1.0; // title match — page mentions this topic
     }
-
-    if (inTitle || inUrl) seenWords.add(word);
   });
 
 
   // ======================================
   // Step 3: Phrase Match Bonus
   // ======================================
-  // if the full query (or most of it) appears as a phrase in the title,
+  // if the full query appears as a phrase in the title,
   // that's a much stronger relevance signal than individual word hits
   // ======================================
-  const contentWords = queryWords.filter(w => !/^[a-z0-9-]+\.[a-z]{2,}$/i.test(w));
-  if (contentWords.length >= 2) {
-    const phrase = contentWords.join(' ').toLowerCase();
-    if (normalizedTitle.includes(phrase)) {
-      score += 2.0; // exact phrase in title is a strong match
-    }
+  if (words.length >= 2 && normalizedTitle.includes(words.join(' '))) {
+    textScore += 2.0;
   }
+
+  score += Math.min(textScore, MAX_TEXT_SCORE);
 
 
   // ======================================
@@ -200,17 +224,14 @@ export function scoreResult(title, url, queryWords, position = 0) {
   // ======================================
   // Step 6: Penalize URL Complexity
   // ======================================
-  // long query strings and percent-encoded characters indicate
-  // tracking links, session URLs, or dynamically generated pages
-  // that are less likely to be the right resource
+  // long query strings and very deep paths suggest tracking links
+  // or dynamically generated pages
   // ======================================
-  const queryString = (url.match(/\?[^#]*/) || [''])[0];
+  const queryString = (decodedUrl.match(/\?[^#]*/) || [''])[0];
   const depth = url.split('/').length - 3;
-  const encodedChars = (url.match(/%[0-9A-Fa-f]{2}/g) || []).length;
 
-  score -= queryString.length * 0.015;
+  score -= Math.min(queryString.length * 0.015, 1.5);
   score -= Math.max(0, depth - 4) * 0.3;
-  score -= encodedChars * 1.5;
 
   return score;
 }

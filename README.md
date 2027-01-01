@@ -35,13 +35,15 @@ Yes, Google's "I'm feeling lucky" does this, but Lookahead is a little different
 ## Screenshots
 
 <p align="center">
-  <img src="screenshots/results.png" alt="Look Ahead search results" width="80%">
+  <img src="results.png" alt="Look Ahead search results" width="100%">
 </p>
 
 <p align="center">
-  <img src="screenshots/settings.png" alt="Look Ahead settings" width="48%">
-  &nbsp;
-  <img src="screenshots/floating-picker.png" alt="Look Ahead floating results picker" width="48%">
+  <img src="settings.png" alt="Look Ahead settings" width="65%">
+</p>
+
+<p align="center">
+  <img src="floating-picker.png" alt="Look Ahead floating results picker" width="65%">
 </p>
 
 ---
